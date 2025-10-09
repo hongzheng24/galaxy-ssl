@@ -1,29 +1,32 @@
 # CSCI 2952X Assignment 1: Visual Backbone & Linear Probing
 
 # from __future__ import __annotations__
+import os
 from typing import Tuple
 import torch
 import torch.nn as nn
 import torch.optim as optim
 from torch.utils.data import DataLoader
-import torchvision.transforms as T
-from torchvision.datasets import ImageFolder
-from torchvision.datasets import FakeData
+import torchvision.transforms as tfm
+from torchvision.datasets import ImageFolder, FakeData
 from transformers import ViTMAEForPreTraining, ViTMAEConfig
-import timm   # for pretrained ViTs
-import os
-
-# TODO: Modify code for chosen SSL method.
-# TODO: Implement code.
+from datasets import load_dataset
+import numpy as np
+from PIL import Image
 
 # Hyperparameters
-BATCH_SIZE = 32
+# TODO: Add more hyperparameters. ViTMAE configs parameters
+BATCH_SIZE = 64
 EPOCHS = 100
 NUM_CLASSES = 10
 LR = 1e-4
-MASK_RATIO = 0.75
+DATA_DIR = "matthieulel/galaxy10_decals"
 
-class BackboneWrapper(nn.Module):
+class Backbone(nn.Module):
+    """
+    Backbone wrapper for ViTMAE model.
+    """
+
     def __init__(self, num_classes: int):
         super().__init__()
 
@@ -32,7 +35,7 @@ class BackboneWrapper(nn.Module):
             image_size=224,
             patch_size=16,
             num_channels=3,
-            mask_ratio=MASK_RATIO,
+            mask_ratio=0.75,
             decoder_num_attention_heads=16,
             decoder_hidden_size=512,
             decoder_num_hidden_layers=8,
@@ -45,39 +48,38 @@ class BackboneWrapper(nn.Module):
         outputs = self.model(pixel_values=x)
         return outputs.loss, outputs.logits
 
+
 class FeatureExtractor(nn.Module):
     def __init__(self, backbone):
         super().__init__()
         self.encoder = backbone.model.vit
-        self.layernorm = backbone.model.layernorm
 
     def forward(self, x):
-        outputs = self.vit(pixel_values=x)
+        outputs = self.encoder(pixel_values=x)
         sequence_output = outputs.last_hidden_state
         # Global average pooling over patches
         features = sequence_output[:, 1:, :].mean(dim=1)
-        features = self.layernorm(features)
         return features
 
 
 class LinearProbe(nn.Module):
-    def __init__(self, feature_extractor, num_classes):
+    def __init__(self, feature_extractor, num_features, num_classes):
         super().__init__()
         self.feature_extractor = feature_extractor
         # Freeze weights
         for param in feature_extractor.parameters():
             param.requires_grad = False
-        self.layer = nn.Linear(feature_extractor.num_features, num_classes)
+        self.layer = nn.Linear(num_features, num_classes)
 
     def forward(self, x):
         with torch.no_grad():
             output = self.feature_extractor(x)
         return self.layer(output)
 
-# TODO: Implement get_dataloaders
-def get_dataloaders(data_dir: str, batch_size: int=64) -> Tuple[DataLoader, DataLoader, int]:
+
+def get_dataloaders(data_dir: str, batch_size: int = 64):
     """
-    Gets training and testing dataloader.
+    Get training and testing dataloader.
 
     Parameters
     ----------
@@ -88,34 +90,37 @@ def get_dataloaders(data_dir: str, batch_size: int=64) -> Tuple[DataLoader, Data
 
     Returns
     -------
-    Tuple[Dataloader, DataLoader, int]
-        Tuple containing train loader, test loader, and number of clases.
+    Tuple[Dataloader, DataLoader]
+        Tuple containing train loader and test loader.
     """
-
-    train_tfms = T.Compose([
-        T.RandomResizedCrop(224),
-        T.RandomHorizontalFlip(),
-        T.ToTensor(),
-        T.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225])
+    
+    # Load dataset
+    dataset = load_dataset(data_dir)
+    
+    # Basic augmentation for training, none for test
+    train_transform = tfm.Compose([
+        tfm.RandomResizedCrop(224),
+        tfm.RandomHorizontalFlip(),
+        tfm.ToTensor(),
+        tfm.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225])
     ])
     
-    test_tfms = T.Compose([
-        T.Resize(256),
-        T.CenterCrop(224),
-        T.ToTensor(),
-        T.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225])
+    test_transform = tfm.Compose([
+        tfm.Resize(256),
+        tfm.CenterCrop(224),
+        tfm.ToTensor(),
+        tfm.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225])
     ])
     
-    train_dataset = ImageFolder(os.path.join(data_dir, "train"), transform=train_tfms)
-    test_dataset = ImageFolder(os.path.join(data_dir, "test"), transform=test_tfms)
+    # Create loaders (transform applied during loading, not stored)
+    train_loader = _make_loader(dataset['train'], train_transform, batch_size=batch_size, shuffle=True)
+    test_loader = _make_loader(dataset['test'], test_transform, batch_size=batch_size, shuffle=False)
+    
+    return train_loader, test_loader
 
-    train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True, num_workers=4)
-    test_loader = DataLoader(test_dataset, batch_size=batch_size, shuffle=False, num_workers=4)
-
-    return train_loader, test_loader, len(train_dataset.classes)
 
 def pretrain(
-    backbone: BackboneWrapper,
+    backbone: Backbone,
     train_loader: DataLoader,
     num_classes: int,
     epochs: int=100,
@@ -170,6 +175,7 @@ def pretrain(
 
     return model, avg_loss
 
+
 def train_linear_probe(
     linear_probe: LinearProbe,
     train_loader: DataLoader,
@@ -200,7 +206,7 @@ def train_linear_probe(
         Tuple containing trained probe and training accuracy.
     """
     model = linear_probe.to(device)
-    optimizer = optim.Adam(linear_probe.classifier.parameters(), lr=lr)
+    optimizer = optim.Adam(linear_probe.layer.parameters(), lr=lr)
     criterion = nn.CrossEntropyLoss()
 
     scheduler = optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=epochs)
@@ -224,11 +230,12 @@ def train_linear_probe(
             count += images.size(0)
 
         scheduler.step
-        # acc = correct / count
+        acc = correct / count
         avg_loss = total_loss / len(train_loader)
         print(f"[Linear Probe] Epoch {epoch+1}/{epochs}, Loss={total_loss/count:.4f}, Acc={acc:.4f}")
     
     return model, avg_loss
+
 
 def evaluate(model: nn.Module, test_loader: DataLoader, device: str="cuda") -> float:
     """
@@ -259,6 +266,26 @@ def evaluate(model: nn.Module, test_loader: DataLoader, device: str="cuda") -> f
     print(f"[Test] Accuracy: {acc:.4f}")
     return acc
 
+
+def _make_loader(dataset, transform, batch_size=64, shuffle=True):
+
+    def collate_fn(batch):
+        images = torch.stack([
+            transform(Image.fromarray(np.array(item['image']))) 
+            for item in batch
+        ])
+        labels = torch.tensor([item['label'] for item in batch])
+        return images, labels
+    
+    return DataLoader(
+        dataset,
+        batch_size=batch_size,
+        shuffle=shuffle,
+        collate_fn=collate_fn,
+        num_workers=4
+    )
+
+
 def main():
     """
     Pretrains backbone, freezes backbone, trains linear probe, and evaluates model.
@@ -275,19 +302,18 @@ def main():
     # TODO: Evaluate on test set.
     # eval(model, test_data, epoch, batch_size, ...)
 
-    data_dir = ""
     device = "cuda" if torch.cuda.is_available() else "cpu"
 
     # Get dataloaders
-    train_loader, test_loader, num_classes = get_dataloaders(data_dir, batch_size=BATCH_SIZE)
+    train_loader, test_loader = get_dataloaders(DATA_DIR, batch_size=BATCH_SIZE)
 
     # Get backbone
     # Pretrain backbone on train dataset
-    backbone = BackboneWrapper(num_classes)
+    backbone = Backbone(NUM_CLASSES)
     backbone, pretrain_loss = pretrain(
         backbone,
         train_loader,
-        num_classes,
+        NUM_CLASSES,
         epochs=EPOCHS,
         lr=LR,
         device=device
@@ -299,11 +325,11 @@ def main():
     feature_dim = backbone.model.config.hidden_size
 
     # Train linear probe on train dataset
-    linear_probe = LinearProbe(feature_extractor, num_classes)
+    linear_probe = LinearProbe(feature_extractor, feature_dim, NUM_CLASSES)
     trained_linear_probe, train_loss = train_linear_probe(
         linear_probe,
         train_loader,
-        num_classes,
+        NUM_CLASSES,
         epochs=EPOCHS,
         lr=LR,
         device=device,
@@ -320,9 +346,9 @@ def main():
 
     #######################################
     print("\n=== Random Baseline ===")
-    random_backbone = BackboneWrapper()  # Random initialization
+    random_backbone = Backbone()  # Random initialization
     random_extractor = FeatureExtractor(random_backbone)
-    random_probe = LinearProbe(random_extractor, num_classes)
+    random_probe = LinearProbe(random_extractor, NUM_CLASSES)
     random_probe = train_linear_probe(
         random_probe,
         train_loader,

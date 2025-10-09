@@ -1,4 +1,5 @@
 import unittest
+import os
 from typing import Tuple
 import torch
 import torch.nn as nn
@@ -8,64 +9,109 @@ import torchvision.transforms as T
 from torchvision.datasets import ImageFolder
 from torchvision.datasets import FakeData
 from transformers import ViTMAEModel, ViTMAEConfig
-from main import get_dataloaders, pretrain, train_linear_probe, evaluate, BackboneWrapper, LinearProbe, FeatureExtractor
-import timm   # for pretrained ViTs
-import os
-
+from main import (
+    Backbone,
+    LinearProbe,
+    FeatureExtractor,
+    get_dataloaders,
+    pretrain,
+    train_linear_probe,
+    evaluate
+)
 
 # Hyperparameters
-batch_size = 64
-epochs = 2
-lr = 1e-4
-num_classes = 10
+BATCH_SIZE = 64
+EPOCHS = 1
+LR = 1e-4
+NUM_CLASSES = 10
+DATA_DIR = "matthieulel/galaxy10_decals"
 
 class IOTest(unittest.TestCase):
 
-    def test_backbone(self):
-        ## Test backbone foward pass
+    def test_backbone(self) -> None:
+        """
+        Test Backbone forward pass.
+        """
         dummy_images = torch.randn(4, 3, 224, 224)
-        backbone = BackboneWrapper(num_classes=0)
+        backbone = Backbone(NUM_CLASSES)
         loss, logits = backbone(dummy_images)
 
-    def test_pretrain(self):
-        backbone = BackboneWrapper(num_classes)
+    def test_feature_extractor(self) -> None:
+        """
+        Test FeatureExtractor forward pass.
+        """
+        dummy_images = torch.randn(4, 3, 224, 224)
+        backbone = Backbone(NUM_CLASSES)
+        feature_extractor = FeatureExtractor(backbone)
+        features = feature_extractor(dummy_images)
+    
+    def test_linear_probe(self) -> None:
+        """
+        Test LinearProbe forward pass.
+        """
+        dummy_images = torch.randn(4, 3, 224, 224)
+        backbone = Backbone(NUM_CLASSES)
+        feature_extractor = FeatureExtractor(backbone)
+        feature_dim = backbone.model.config.hidden_size
+        linear_probe = LinearProbe(feature_extractor, feature_dim, NUM_CLASSES)
+        output = linear_probe(dummy_images)
+
+    def test_pretrain(self) -> None:
+        """
+        Test pretrain function.
+        """
+        backbone = Backbone(NUM_CLASSES)
 
         # Pretrain backbone on train dataset
         pretrained_backbone, pretrain_loss = pretrain(
             backbone,
-            loader,
-            num_classes,
-            epochs=epochs,
-            lr=lr,
+            dummy_loader,
+            NUM_CLASSES,
+            epochs=EPOCHS,
+            lr=LR,
             device=device
         )
 
-        print(pretrained_backbone)
+        # print(pretrained_backbone)
 
-    def test_train_linear_probe(self):
+    def test_train_linear_probe(self) -> None:
+        """
+        Test train_linear_probe function.
+        """
 
-        dataset = FakeData(size=16, image_size=(3, 224, 224), num_classes=10, transform=transform)
-        loader = DataLoader(dataset, batch_size=4)
-
-        backbone = BackboneWrapper(num_classes)
+        backbone = Backbone(NUM_CLASSES)
         feature_extractor = FeatureExtractor(backbone)
-        linear_probe = LinearProbe(feature_extractor, num_classes)
+        feature_dim = backbone.model.config.hidden_size
+        linear_probe = LinearProbe(feature_extractor, feature_dim, NUM_CLASSES)
 
         trained_linear_probe, train_loss = train_linear_probe(
             linear_probe,
-            loader,
-            num_classes,
-            epochs=epochs,
-            lr=lr,
+            dummy_loader,
+            NUM_CLASSES,
+            epochs=EPOCHS,
+            lr=LR,
             device=device,
         )
         
-        print(trained_linear_probe)
+        # print(trained_linear_probe)
 
-    def test_get_dataloaders(self):
-        pass
+    def test_get_dataloaders(self) -> None:
+        """
+        Test get_dataloaders function
+        """
 
-    def test_backbone_is_not_trained(self):
+        train_loader, test_loader = get_dataloaders(DATA_DIR)
+
+        self.assertEqual(len(train_loader.dataset), 15962)
+        self.assertEqual(len(test_loader.dataset), 1774)
+        self.assertEqual(len(train_loader.dataset) + len(test_loader.dataset), 17736)
+
+
+    def test_backbone_is_not_trained(self) -> None:
+        """
+        Test if backbone is trained on galaxy dataset.
+        Results should be random.
+        """
         pass
 
 if __name__ == '__main__':
@@ -76,12 +122,7 @@ if __name__ == '__main__':
         T.Resize((224, 224)),
         T.ToTensor(),
     ])
-    dataset = FakeData(size=16, image_size=(3, 224, 224), num_classes=num_classes, transform=transform)
-    loader = DataLoader(dataset, batch_size=4)
-
-    # test_foward_pass()
-    # test_dry_training_step()
-    # test_dataloader()
-    # test_pipeline()
+    dummy_dataset = FakeData(size=16, image_size=(3, 224, 224), num_classes=NUM_CLASSES, transform=transform)
+    dummy_loader = DataLoader(dummy_dataset, batch_size=4)
 
     unittest.main()
