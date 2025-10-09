@@ -1,0 +1,32 @@
+name: galaxy_ssl_1
+channels:
+  - conda-forge
+  - defaults
+dependencies:
+  - python=3.9
+  - pip
+  - pytorch
+  - torchvision
+  - pip:
+      - timm
+      - transformers
+      - scikit-learn
+      - matplotlib
+      - tqdm
+
+# name: galaxy_ssl
+# channels:
+#   - pytorch
+#   - nvidia
+#   - conda-forge
+# dependencies:
+#   - python=3.9
+#   - pip
+#   - pytorch=2.0
+#   - torchvision
+#   - pip:
+#       - timm
+#       - transformers
+#       - scikit-learn
+#       - matplotlib
+#       - tqdm
