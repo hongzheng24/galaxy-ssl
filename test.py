@@ -4,11 +4,12 @@ from typing import Tuple
 import torch
 import torch.nn as nn
 import torch.optim as optim
-from torch.utils.data import DataLoader
-import torchvision.transforms as T
+from torch.utils.data import DataLoader, Subset
+import torchvision.transforms as tfm
 from torchvision.datasets import ImageFolder
 from torchvision.datasets import FakeData
 from transformers import ViTMAEModel, ViTMAEConfig
+from datasets import load_dataset
 from main import (
     Backbone,
     LinearProbe,
@@ -92,35 +93,125 @@ class IOTest(unittest.TestCase):
             lr=LR,
             device=device,
         )
-        
         # print(trained_linear_probe)
+
+    def test_evaluate(self) -> None:
+        pass
 
     def test_get_dataloaders(self) -> None:
         """
-        Test get_dataloaders function
+        Test get_dataloaders function. Galaxy dataset
+        has 17739 examples, 15962 train examples and
+        1774 test examples.
         """
 
         train_loader, test_loader = get_dataloaders(DATA_DIR)
-
         self.assertEqual(len(train_loader.dataset), 15962)
         self.assertEqual(len(test_loader.dataset), 1774)
         self.assertEqual(len(train_loader.dataset) + len(test_loader.dataset), 17736)
 
+    def test_make_dataloader(self) -> None:
+        pass
 
-    def test_backbone_is_not_trained(self) -> None:
+
+    def test_backbone_not_trained(self) -> None:
         """
         Test if backbone is trained on galaxy dataset.
         Results should be random.
         """
         pass
 
+    def test_linear_probe_not_trained(self) -> None:
+        pass
+
+    def test_pipeline_small_dataset(self) -> None:
+        """
+        Test pretraining, training, and evaluation pipeline
+        on a small subset of the dataset.
+        """
+
+        k = 10
+        dataset = load_dataset(DATA_DIR)
+        subset = dataset['train'].select(range(k))
+        # subset = ds['train'][:k]
+
+        # train_loader, test_loader = get_dataloaders(DATA_DIR)
+        # dataset = train_loader.dataset            # access original dataset
+        # subset = Subset(dataset, range(k))      # take first k samples
+
+        subset_transform = tfm.Compose([
+            tfm.RandomResizedCrop(224),
+            tfm.RandomHorizontalFlip(),
+            tfm.ToTensor(),
+            tfm.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225])
+        ])
+
+        # Custom collate function that handles PIL images
+        def collate_fn_subset(batch):
+            # Convert PIL images to tensors
+            if isinstance(batch[0], dict):
+                images = [subset_transform(item['image']) for item in batch]
+                labels = [item['label'] for item in batch]
+            else:
+                images = [subset_transform(item[0]) for item in batch]
+                labels = [item[1] for item in batch]
+
+            images = torch.stack(images)
+            labels = torch.tensor(labels)
+            return images, labels
+
+        subset_loader = DataLoader(
+            subset,
+            batch_size=BATCH_SIZE,
+            shuffle=True,
+            num_workers=0,
+            collate_fn=collate_fn_subset,
+            pin_memory=True
+        )
+        
+        backbone = Backbone(NUM_CLASSES)
+        backbone, pretrain_loss = pretrain(
+                backbone,
+                subset_loader,
+                NUM_CLASSES,
+                epochs=EPOCHS,
+                lr=LR,
+                device=device
+        )
+
+        torch.save(backbone.state_dict(), 'backbone_pretrained.pth')
+
+        # Feature extractor
+        feature_extractor = FeatureExtractor(backbone)
+        feature_dim = backbone.model.config.hidden_size
+
+        # Train linear probe on train dataset
+        linear_probe = LinearProbe(feature_extractor, feature_dim, NUM_CLASSES)
+        trained_linear_probe, train_loss = train_linear_probe(
+            linear_probe,
+            subset_loader,
+            NUM_CLASSES,
+            epochs=EPOCHS,
+            lr=LR,
+            device=device,
+            backbone_requires_grad=False
+        )
+
+        # Evaluate on test dataset
+        eval_acc = evaluate(trained_linear_probe, subset_loader, device=device)
+
+        # Print accuracy
+        print("Pretraining Loss: \t", pretrain_loss)
+        print("Training Loss: \t", train_loss)
+        print("Evaluation Accuracy: \t", eval_acc)
+
+        
 if __name__ == '__main__':
 
-    data_dir = ""
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    transform = T.Compose([
-        T.Resize((224, 224)),
-        T.ToTensor(),
+    transform = tfm.Compose([
+        tfm.Resize((224, 224)),
+        tfm.ToTensor(),
     ])
     dummy_dataset = FakeData(size=16, image_size=(3, 224, 224), num_classes=NUM_CLASSES, transform=transform)
     dummy_loader = DataLoader(dummy_dataset, batch_size=4)

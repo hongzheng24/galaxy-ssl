@@ -12,15 +12,26 @@ from torchvision.datasets import ImageFolder, FakeData
 from transformers import ViTMAEForPreTraining, ViTMAEConfig
 from datasets import load_dataset
 import numpy as np
-from PIL import Image
+from tqdm import tqdm
+
 
 # Hyperparameters
-# TODO: Add more hyperparameters. ViTMAE configs parameters
 BATCH_SIZE = 64
 EPOCHS = 100
 NUM_CLASSES = 10
 LR = 1e-4
 DATA_DIR = "matthieulel/galaxy10_decals"
+
+# ViTMAE Config parameters
+IMAGE_SIZE = 224
+PATCH_SIZE = 16
+NUM_CHANNELS = 3
+MASK_RATIO = 0.75
+DECODER_NUM_ATTENTION_HEADS = 16
+DECODER_HIDDEN_SIZE = 512
+DECODER_NUM_HIDDEN_LAYERS = 8
+DECODER_INTERMEDIATE_SIZE = 2048
+
 
 class Backbone(nn.Module):
     """
@@ -78,26 +89,15 @@ class LinearProbe(nn.Module):
 
 
 def get_dataloaders(data_dir: str, batch_size: int = 64):
-    """
-    Get training and testing dataloader.
-
-    Parameters
-    ----------
-    data_dir: str
-        Directory path to dataset.
-    batch_size: int, default=64
-        Batch size.
-
-    Returns
-    -------
-    Tuple[Dataloader, DataLoader]
-        Tuple containing train loader and test loader.
-    """
+    """Get dataloaders with proper image handling"""
     
     # Load dataset
     dataset = load_dataset(data_dir)
+    # print('Dataset 0th example: ', dataset['train'][0])
+    # print('Dataset 0th type: ', dataset['train'][0].type)
+
     
-    # Basic augmentation for training, none for test
+    # Define transforms
     train_transform = tfm.Compose([
         tfm.RandomResizedCrop(224),
         tfm.RandomHorizontalFlip(),
@@ -112,9 +112,51 @@ def get_dataloaders(data_dir: str, batch_size: int = 64):
         tfm.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225])
     ])
     
-    # Create loaders (transform applied during loading, not stored)
-    train_loader = _make_loader(dataset['train'], train_transform, batch_size=batch_size, shuffle=True)
-    test_loader = _make_loader(dataset['test'], test_transform, batch_size=batch_size, shuffle=False)
+    # Custom collate function that handles PIL images
+    def collate_fn_train(batch):
+        # Convert PIL images to tensors
+        if isinstance(batch[0], dict):
+            images = [train_transform(item['image']) for item in batch]
+            labels = [item['label'] for item in batch]
+        else:
+            images = [train_transform(item[0]) for item in batch]
+            labels = [item[1] for item in batch]
+
+        images = torch.stack(images)
+        labels = torch.tensor(labels)
+        return images, labels
+    
+    def collate_fn_test(batch):
+        # Convert PIL images to tensors
+        if isinstance(batch[0], dict):
+            images = [test_transform(item['image']) for item in batch]
+            labels = [item['label'] for item in batch]
+        else:
+            images = [test_transform(item[0]) for item in batch]
+            labels = [item[1] for item in batch]
+
+        images = torch.stack(images)
+        labels = torch.tensor(labels)
+        return images, labels
+    
+    # Create dataloaders    
+    train_loader = DataLoader(
+        dataset['train'],
+        batch_size=batch_size,
+        shuffle=True,
+        num_workers=0,
+        collate_fn=collate_fn_train,
+        pin_memory=True
+    )
+    
+    test_loader = DataLoader(
+        dataset['test'],
+        batch_size=batch_size,
+        shuffle=False,
+        num_workers=0,
+        collate_fn=collate_fn_test,
+        pin_memory=True
+    )
     
     return train_loader, test_loader
 
@@ -156,21 +198,22 @@ def pretrain(
     model.train()
     for epoch in range(epochs):
         total_loss = 0
-        for images, _ in train_loader:
-            images = images.to(device)
+        with tqdm(train_loader, desc=f"Epoch {epoch+1}/{epochs}") as pbar:
+            for images, _ in pbar:
+                images = images.to(device)
 
-            # Forward pass
-            loss, _ = model(images)
+                # Forward pass
+                loss, _ = model(images)
 
-            optimizer.zero_grad()
-            loss.backward()
-            optimizer.step()
+                optimizer.zero_grad()
+                loss.backward()
+                optimizer.step()
 
-            total_loss += loss.item()
+                total_loss += loss.item()
 
         #     total_loss += loss.item() * images.size(0)
         avg_loss = total_loss / len(train_loader)
-        scheduler.step
+        scheduler.step()
         print(f"[Pretrain] Epoch {epoch+1}/{epochs}, Loss={avg_loss:.4f}, LR={scheduler.get_last_lr()[0]:.6f}")
 
     return model, avg_loss
@@ -214,22 +257,23 @@ def train_linear_probe(
     model.train()
     for epoch in range(epochs):
         total_loss, correct, count = 0, 0, 0
-        for images, labels in train_loader:
-            images, labels = images.to(device), labels.to(device)
+        with tqdm(train_loader, desc=f"Linear Epoch {epoch+1}/{epochs}") as pbar:
+            for images, labels in pbar:
+                images, labels = images.to(device), labels.to(device)
 
-            outputs = model(images)
-            loss = criterion(outputs, labels)
+                outputs = model(images)
+                loss = criterion(outputs, labels)
 
-            optimizer.zero_grad()
-            loss.backward()
-            optimizer.step()
+                optimizer.zero_grad()
+                loss.backward()
+                optimizer.step()
 
-            total_loss += loss.item() * images.size(0)
-            _, preds = outputs.max(1)
-            correct += preds.eq(labels).sum().item()
-            count += images.size(0)
+                total_loss += loss.item() * images.size(0)
+                _, preds = outputs.max(1)
+                correct += preds.eq(labels).sum().item()
+                count += images.size(0)
 
-        scheduler.step
+        scheduler.step()
         acc = correct / count
         avg_loss = total_loss / len(train_loader)
         print(f"[Linear Probe] Epoch {epoch+1}/{epochs}, Loss={total_loss/count:.4f}, Acc={acc:.4f}")
@@ -267,25 +311,6 @@ def evaluate(model: nn.Module, test_loader: DataLoader, device: str="cuda") -> f
     return acc
 
 
-def _make_loader(dataset, transform, batch_size=64, shuffle=True):
-
-    def collate_fn(batch):
-        images = torch.stack([
-            transform(Image.fromarray(np.array(item['image']))) 
-            for item in batch
-        ])
-        labels = torch.tensor([item['label'] for item in batch])
-        return images, labels
-    
-    return DataLoader(
-        dataset,
-        batch_size=batch_size,
-        shuffle=shuffle,
-        collate_fn=collate_fn,
-        num_workers=4
-    )
-
-
 def main():
     """
     Pretrains backbone, freezes backbone, trains linear probe, and evaluates model.
@@ -318,7 +343,7 @@ def main():
         lr=LR,
         device=device
     )
-    torch.save(backbone.state_dict(), 'backbone_pretrained.pth')
+    # torch.save(backbone.state_dict(), 'backbone_pretrained.pth')
 
     # Feature extractor
     feature_extractor = FeatureExtractor(backbone)
@@ -349,7 +374,7 @@ def main():
     random_backbone = Backbone()  # Random initialization
     random_extractor = FeatureExtractor(random_backbone)
     random_probe = LinearProbe(random_extractor, NUM_CLASSES)
-    random_probe = train_linear_probe(
+    random_probe, _ = train_linear_probe(
         random_probe,
         train_loader,
         epochs=50,  # Fewer epochs for baseline
@@ -361,5 +386,4 @@ def main():
     print(f"Improvement from pretraining: {(eval_acc - random_acc)*100:.2f}%")
 
 if __name__ == "__main__":
-    # _test_pipeline()
     main()
