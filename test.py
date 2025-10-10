@@ -110,18 +110,44 @@ class IOTest(unittest.TestCase):
         self.assertEqual(len(test_loader.dataset), 1774)
         self.assertEqual(len(train_loader.dataset) + len(test_loader.dataset), 17736)
 
-    def test_make_dataloader(self) -> None:
-        pass
-
-
     def test_backbone_not_trained(self) -> None:
         """
         Test if backbone is trained on galaxy dataset.
         Results should be random.
         """
+        train_loader, test_loader = get_dataloaders(DATA_DIR)
+        random_backbone = Backbone()  # Random initialization
+        random_extractor = FeatureExtractor(random_backbone)
+        random_probe = LinearProbe(random_extractor, NUM_CLASSES)
+        random_probe, _ = train_linear_probe(
+            random_probe,
+            train_loader,
+            epochs=1,  # Fewer epochs for baseline
+            lr=LR,
+            device=device
+        )
+        random_acc = evaluate(random_probe, test_loader, device=device)
+        print(f"Random Features Accuracy: {random_acc:.4f}")
+        # print(f"Improvement from pretraining: {(eval_acc - random_acc)*100:.2f}%")
+
         pass
 
     def test_linear_probe_not_trained(self) -> None:
+        # #######################################
+        # print("\n=== Random Baseline ===")
+        # random_backbone = Backbone()  # Random initialization
+        # random_extractor = FeatureExtractor(random_backbone)
+        # random_probe = LinearProbe(random_extractor, NUM_CLASSES)
+        # random_probe, _ = train_linear_probe(
+        #     random_probe,
+        #     train_loader,
+        #     epochs=50,  # Fewer epochs for baseline
+        #     lr=LR,
+        #     device=device
+        # )
+        # random_acc = evaluate(random_probe, test_loader, device=device)
+        # print(f"Random Features Accuracy: {random_acc:.4f}")
+        # print(f"Improvement from pretraining: {(eval_acc - random_acc)*100:.2f}%")
         pass
 
     def test_pipeline_small_dataset(self) -> None:
@@ -133,11 +159,6 @@ class IOTest(unittest.TestCase):
         k = 10
         dataset = load_dataset(DATA_DIR)
         subset = dataset['train'].select(range(k))
-        # subset = ds['train'][:k]
-
-        # train_loader, test_loader = get_dataloaders(DATA_DIR)
-        # dataset = train_loader.dataset            # access original dataset
-        # subset = Subset(dataset, range(k))      # take first k samples
 
         subset_transform = tfm.Compose([
             tfm.RandomResizedCrop(224),

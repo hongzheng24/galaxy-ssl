@@ -1,4 +1,25 @@
-name: galaxy_ssl_1
+# name: galaxy-ssl
+# channels:
+#   - pytorch
+#   - conda-forge
+#   - defaults
+# dependencies:
+#   - python=3.9
+#   - pytorch>=2.0.0
+#   - torchvision
+#   - cudatoolkit=11.8  # or 12.1 for newer GPUs
+#   - pip
+#   - pip:
+#       - transformers>=4.30.0
+#       - datasets>=2.12.0
+#       - tqdm
+#       - huggingface_hub
+#       - Pillow
+#       - numpy
+#       - scipy
+
+
+name: galaxy_ssl
 channels:
   - conda-forge
   - defaults
@@ -8,11 +29,11 @@ dependencies:
   - pytorch
   - torchvision
   - pip:
-      - timm
       - transformers
       - scikit-learn
       - matplotlib
       - tqdm
+      - datasets
 
 # name: galaxy_ssl
 # channels:

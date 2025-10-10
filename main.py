@@ -14,13 +14,16 @@ from datasets import load_dataset
 import numpy as np
 from tqdm import tqdm
 
+message = 'Hello World! Lets explore the galaxies'
+print(f'#######################################\n{message}\n#######################################')
+
+DATA_DIR = "matthieulel/galaxy10_decals"
 
 # Hyperparameters
 BATCH_SIZE = 64
 EPOCHS = 100
 NUM_CLASSES = 10
 LR = 1e-4
-DATA_DIR = "matthieulel/galaxy10_decals"
 
 # ViTMAE Config parameters
 IMAGE_SIZE = 224
@@ -38,19 +41,30 @@ class Backbone(nn.Module):
     Backbone wrapper for ViTMAE model.
     """
 
-    def __init__(self, num_classes: int):
+    def __init__(
+        self,
+        num_classes: int=10,
+        image_size: int=224,
+        patch_size: int=16,
+        num_channels: int=3,
+        mask_ratio: int=0.75,
+        decoder_num_attention_heads: int=16,
+        decoder_hidden_size: int=512,
+        decoder_num_hidden_layers: int=8,
+        decoder_intermediate_size: int=2048
+    ):
         super().__init__()
 
         # TODO: Tweak configs
         config = ViTMAEConfig(
-            image_size=224,
-            patch_size=16,
-            num_channels=3,
-            mask_ratio=0.75,
-            decoder_num_attention_heads=16,
-            decoder_hidden_size=512,
-            decoder_num_hidden_layers=8,
-            decoder_intermediate_size=2048,
+            image_size=image_size,
+            patch_size=patch_size,
+            num_channels=num_channels,
+            mask_ratio=mask_ratio,
+            decoder_num_attention_heads=decoder_num_attention_heads,
+            decoder_hidden_size=decoder_hidden_size,
+            decoder_num_hidden_layers=decoder_num_hidden_layers,
+            decoder_intermediate_size=decoder_intermediate_size,
         )
 
         self.model = ViTMAEForPreTraining(config)
@@ -310,6 +324,121 @@ def evaluate(model: nn.Module, test_loader: DataLoader, device: str="cuda") -> f
     print(f"[Test] Accuracy: {acc:.4f}")
     return acc
 
+def run_experiments(self, experiment: str=None):
+
+    print(
+        '##############################\n',
+        'Running experiments\n',
+        '###############################\n'
+    )
+
+    epoch_experiment_batch = [
+        {'name': 'epochs50', 'epochs': 50},
+        {'name': 'epochs100', 'epochs': 100},
+        {'name': 'epochs200', 'epochs': 200},
+    ]
+    
+    mask_experiment_batch = [
+        {'name': 'mask50', 'mask_ratio': 0.50},
+        {'name': 'mask75', 'mask_ratio': 0.75},
+        {'name': 'mask90', 'mask_ratio': 0.90},
+    ]
+
+    patch_experiment_batch = [
+        {'name': 'patch8', 'patch_size': 8},
+        {'name': 'patch16', 'patch_size': 16},
+        {'name': 'patch31', 'patch_size': 32},
+    ]
+
+    if experiment is not None:
+        if experiment == 'epochs':
+            batches = [[epoch_experiment_batch]]
+        elif experiment == 'mask ratio':
+            batches = [[mask_experiment_batch]]
+        elif experiment == 'patch size':
+            batches = [[patch_experiment_batch]]
+        else:
+            raise ValueError('Invalid input. Experiment must be one of the following: \'epochs\', \'mask ratio\', \'patch size\'.' )
+    else:
+        batches = [epoch_experiment_batch, mask_experiment_batch, patch_experiment_batch]
+    
+    batch_results = []
+    for batch in batches:
+        experiment_results = []
+        for experiment in batch:
+            eval_acc = self.run_experiments_helper(experiment)
+            experiment_results.append((
+                experiment.get('name', 'Unknown Test'),
+                eval_acc
+            ))
+        batch_results.append(experiment_results)
+    
+
+    print("\n=== Experiment Results ===")
+
+    for experiment_results in batch_results:
+        for result in experiment_results:
+            print(f'Experiment: {result[0]} \t Accuracy: {result[1]}')
+
+    print("\n=== Experiments Completed ===")
+
+    pass
+
+def run_experiments_helper(self, experiment: list[dict]):
+
+    name = experiment.get('name', 'Unknown Test')
+
+    print(f"\n{'='*70}")
+    print(f"RUNNING: {name}")
+    print(f"{'='*70}")
+    print(f"Experiment: {experiment}")
+
+    mask_ratio = experiment.get('mask_ratio', MASK_RATIO)
+    epochs = experiment.get('epochs', EPOCHS)
+    patch_size = experiment.get('patch_size', PATCH_SIZE)
+
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+
+    # Get dataloaders
+    train_loader, test_loader = get_dataloaders(DATA_DIR, batch_size=BATCH_SIZE)
+
+    # Get backbone
+    # Pretrain backbone on train dataset
+    backbone = Backbone(
+        patch_size=patch_size,
+        mask_ratio=mask_ratio
+    )
+    
+    backbone, pretrain_loss = pretrain(
+        backbone,
+        train_loader,
+        NUM_CLASSES,
+        epochs=epochs,
+        lr=LR,
+        device=device
+    )
+    torch.save(backbone.state_dict(), f'backbone_pretrained_experiment_{name}.pth')
+
+    # Feature extractor
+    feature_extractor = FeatureExtractor(backbone)
+    feature_dim = backbone.model.config.hidden_size
+
+    # Train linear probe on train dataset
+    linear_probe = LinearProbe(feature_extractor, feature_dim, NUM_CLASSES)
+    trained_linear_probe, train_loss = train_linear_probe(
+        linear_probe,
+        train_loader,
+        NUM_CLASSES,
+        epochs=epochs,
+        lr=LR,
+        device=device,
+        backbone_requires_grad=False
+    )
+
+    # Evaluate on test dataset
+    eval_acc = evaluate(trained_linear_probe, test_loader, device=device)
+    return eval_acc
+
 
 def main():
     """
@@ -327,6 +456,7 @@ def main():
     # TODO: Evaluate on test set.
     # eval(model, test_data, epoch, batch_size, ...)
 
+
     device = "cuda" if torch.cuda.is_available() else "cpu"
 
     # Get dataloaders
@@ -334,7 +464,18 @@ def main():
 
     # Get backbone
     # Pretrain backbone on train dataset
-    backbone = Backbone(NUM_CLASSES)
+    backbone = Backbone(
+        num_classes=NUM_CLASSES,
+        image_size=IMAGE_SIZE,
+        patch_size=PATCH_SIZE,
+        num_channels=NUM_CHANNELS,
+        mask_ratio=MASK_RATIO,
+        decoder_num_attention_heads=DECODER_NUM_ATTENTION_HEADS,
+        decoder_hidden_size=DECODER_HIDDEN_SIZE,
+        decoder_num_hidden_layers=DECODER_NUM_HIDDEN_LAYERS,
+        decoder_intermediate_size=DECODER_INTERMEDIATE_SIZE
+    )
+
     backbone, pretrain_loss = pretrain(
         backbone,
         train_loader,
@@ -343,7 +484,7 @@ def main():
         lr=LR,
         device=device
     )
-    # torch.save(backbone.state_dict(), 'backbone_pretrained.pth')
+    torch.save(backbone.state_dict(), 'backbone_pretrained.pth')
 
     # Feature extractor
     feature_extractor = FeatureExtractor(backbone)
@@ -369,21 +510,14 @@ def main():
     print("Training Loss: \t", train_loss)
     print("Evaluation Accuracy: \t", eval_acc)
 
-    #######################################
-    print("\n=== Random Baseline ===")
-    random_backbone = Backbone()  # Random initialization
-    random_extractor = FeatureExtractor(random_backbone)
-    random_probe = LinearProbe(random_extractor, NUM_CLASSES)
-    random_probe, _ = train_linear_probe(
-        random_probe,
-        train_loader,
-        epochs=50,  # Fewer epochs for baseline
-        lr=LR,
-        device=device
-    )
-    random_acc = evaluate(random_probe, test_loader, device=device)
-    print(f"Random Features Accuracy: {random_acc:.4f}")
-    print(f"Improvement from pretraining: {(eval_acc - random_acc)*100:.2f}%")
-
 if __name__ == "__main__":
     main()
+
+    # Rum one experiment
+    run_experiments('mask ratio')
+
+    # # Run all experiments
+    # for experiment in ['epochs', 'mask ratio', 'patch size']:
+    #     run_experiments(experiment=experiment)
+
+    
