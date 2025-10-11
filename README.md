@@ -1,28 +1,16 @@
-## TODO:
-- Check tests. Understand outputs. Test functions.
-- What does device do?
-- What does model.to(device) do?
-- Schedular?
-- Run on Oscar
-- Test backbone is not trained
+# File Guide
+1.  Set up the environment according to env.yml.
+    To create a conda environment with the configurations, run:
 
+    `conda env create -f env.yml`
 
-####### Logs ############
+    However, this may not work. In that case, manually
+    install the requirements.
 
+2.  Run `main.sh`. This script pre-trains the vision
+    backbone, trains linear probe, and calculates
+    evaluation accuracy on the baseline hyperparameters.
+    The hyperparamters can be adjusted at the top of `main.py`.
 
-####### Hyperparameters 1 ###########
-# Hyperparameters
-BATCH_SIZE = 64
-EPOCHS = 100
-NUM_CLASSES = 10
-LR = 1e-4
-
-# ViTMAE Config parameters
-IMAGE_SIZE = 224
-PATCH_SIZE = 16
-NUM_CHANNELS = 3
-MASK_RATIO = 0.75
-DECODER_NUM_ATTENTION_HEADS = 16
-DECODER_HIDDEN_SIZE = 512
-DECODER_NUM_HIDDEN_LAYERS = 8
-DECODER_INTERMEDIATE_SIZE = 2048
+3.  To run experiments, uncomment the corresponding
+    lines in the main line.

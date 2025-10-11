@@ -14,7 +14,7 @@ from datasets import load_dataset
 import numpy as np
 from tqdm import tqdm
 
-message = 'Hello World! Lets explore the galaxies'
+message = 'Hello World. Lets explore the galaxies!'
 print(f'#######################################\n{message}\n#######################################')
 
 DATA_DIR = "matthieulel/galaxy10_decals"
@@ -324,6 +324,7 @@ def evaluate(model: nn.Module, test_loader: DataLoader, device: str="cuda") -> f
     print(f"[Test] Accuracy: {acc:.4f}")
     return acc
 
+
 def run_experiments(self, experiment: str=None):
 
     print(
@@ -383,6 +384,7 @@ def run_experiments(self, experiment: str=None):
     print("\n=== Experiments Completed ===")
 
     pass
+
 
 def run_experiments_helper(self, experiment: list[dict]):
 
@@ -510,13 +512,21 @@ def main():
     print("Training Loss: \t", train_loss)
     print("Evaluation Accuracy: \t", eval_acc)
 
+
 if __name__ == "__main__":
+
     main()
 
-    # Rum one experiment
-    run_experiments('mask ratio')
+    ## Run mask ratio experiment
+    # run_experiments('mask ratio')
 
-    # # Run all experiments
+    ## Run epochs experiment
+    # run_experiments('epochs')
+
+    ## Run patch size experiment
+    # run_experiments('patch size')
+
+    ## Run all experiments
     # for experiment in ['epochs', 'mask ratio', 'patch size']:
     #     run_experiments(experiment=experiment)
 
