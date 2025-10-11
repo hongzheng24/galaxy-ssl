@@ -7,10 +7,10 @@
     However, this may not work. In that case, manually
     install the requirements.
 
-2.  Run `main.sh`. This script pre-trains the vision
+2.  Run `main.py`. This script pre-trains the vision
     backbone, trains linear probe, and calculates
     evaluation accuracy on the baseline hyperparameters.
     The hyperparamters can be adjusted at the top of `main.py`.
 
 3.  To run experiments, uncomment the corresponding
-    lines in the main line.
+    lines in the main line and run `main.py` again.
