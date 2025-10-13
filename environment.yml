@@ -1,0 +1,34 @@
+name: galaxy-ssl-2
+channels:
+  - pytorch
+  - nvidia
+  - conda-forge
+dependencies:
+  - python=3.10
+  - pytorch=2.5.*
+  - torchvision
+  - torchaudio
+  - pytorch-cuda=12.1
+  - transformers
+  - datasets
+  - tqdm
+  - pip
+  - timm
+
+# name: galaxy_ssl
+# channels:
+#   - conda-forge
+#   - defaults
+# dependencies:
+#   - python=3.9
+#   - pip
+#   - pytorch
+#   - torchvision
+#   - pip:
+#       - transformers
+#       - scikit-learn
+#       - matplotlib
+#       - tqdm
+#       - datasets
+
+# conda install pytorch torchvision torchaudio pytorch-cuda=12.1 -c pytorch -c nvidia

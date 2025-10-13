@@ -2,7 +2,7 @@
 
 #SBATCH -p gpu --gres=gpu:2
 #SBATCH -n 4
-#SBATCH -t 24:00:00
+#SBATCH -t 48:00:00
 #SBATCH --mem=16G
 #SBATCH -J Job0GalaxySSLBaseline
 #SBATCH -o Job0GalaxySSLBaseline-%j.out
